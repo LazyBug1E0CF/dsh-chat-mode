@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "聊天模式",
+    "description": "将侧边栏拆分为「工作区」和「聊天」，没有工作区的会话拥有独立分区。",
+    "detail": "docs/DETAIL.md"
+  }
+}

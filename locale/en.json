@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Chat mode",
+    "description": "Splits the sidebar into Workspaces and Chat so sessions without a workspace get their own section.",
+    "detail": "docs/DETAIL.md"
+  }
+}
