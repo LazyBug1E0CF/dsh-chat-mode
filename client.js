@@ -188,6 +188,47 @@ window.__ModuleLoader__.load({
 [data-composer-seat] div:has(> [data-slot='conversation.input.dock']) > :nth-child(2) { order: 3; }
 [data-composer-seat] div:has(> [data-slot='conversation.input.dock']) > :nth-child(4) { order: 4; }
 [data-composer-seat] div:has(> [data-slot='conversation.input.dock']) > :nth-child(4) > * { order: 4; }
+/* ---------- Merge-into-workspace ---------- */
+.${CLS}-mergeOverlay {
+  position: fixed; inset: 0; z-index: 9999;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0, 0, 0, .42);
+}
+.${CLS}-mergeDialog {
+  width: 300px; max-width: calc(100vw - 32px); box-sizing: border-box;
+  padding: 16px; display: flex; flex-direction: column; gap: 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg, 14px);
+  background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, .35);
+}
+.${CLS}-mergeTitle { font-size: 15px; font-weight: 600; line-height: 22px; }
+.${CLS}-mergeHint { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); margin-bottom: 2px; }
+.${CLS}-mergeOption {
+  appearance: none; text-align: left; cursor: pointer;
+  padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md, 8px);
+  background: transparent; color: var(--dsw-alias-label-primary);
+  font-size: 14px; line-height: 20px; font-family: inherit;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.${CLS}-mergeOption:hover:not([disabled]) { background: var(--dsw-alias-interactive-bg-hover, transparent); }
+.${CLS}-mergeEmpty { font-size: 13px; color: var(--dsw-alias-label-tertiary); padding: 6px 2px; }
+.${CLS}-mergeError { font-size: 12px; color: var(--dsw-alias-state-error-primary); }
+.${CLS}-mergeCancel {
+  appearance: none; border: none; cursor: pointer; align-self: flex-end;
+  padding: 6px 12px; border-radius: var(--dsw-radius-md, 8px);
+  background: transparent; color: var(--dsw-alias-label-secondary);
+  font-size: 13px; font-family: inherit;
+}
+.${CLS}-mergeCancel:hover { background: var(--dsw-alias-interactive-bg-hover, transparent); }
+.${CLS}-textBtn {
+  flex: none; border: none; background: transparent; cursor: pointer;
+  padding: 0 2px; font-size: 11px; line-height: 20px; font-family: inherit;
+  color: var(--dsw-alias-label-tertiary); opacity: 0;
+}
+.${CLS}-row:hover .${CLS}-textBtn { opacity: 1; }
+.${CLS}-textBtn:hover { color: var(--dsw-alias-label-primary); }
 `)
     }
 
@@ -216,6 +257,11 @@ window.__ModuleLoader__.load({
     function IconMore() {
       return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'currentColor', 'aria-hidden': 'true' },
         h('circle', { cx: 3.2, cy: 8, r: 1.3 }), h('circle', { cx: 8, cy: 8, r: 1.3 }), h('circle', { cx: 12.8, cy: 8, r: 1.3 }))
+    }
+    function IconMerge() {
+      return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+        h('path', { d: 'M2 4.5h3.2c1.6 0 2.3 1 2.8 2.3l.5 1.4c.5 1.3 1.2 2.3 2.8 2.3H14', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round' }),
+        h('path', { d: 'M11.5 3 14 4.5 11.5 6M11.5 8.5 14 10l-2.5 1.5', stroke: 'currentColor', 'stroke-width': 1.3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }))
     }
 
     /* ------------------------------------------------------------------ *
@@ -382,6 +428,16 @@ window.__ModuleLoader__.load({
       h('span', { className: `${CLS}-rowTitle`, title: label }, label),
       h('span', { className: `${CLS}-rowActions`, onClick: (e) => e.stopPropagation() },
         summary.blank ? null : h('span', { className: `${CLS}-rowSub` }, relTime(summary.updatedAt, now)),
+        props.onMerge ? h('button', {
+          type: 'button', className: `${CLS}-iconBtn`,
+          title: t('actions.merge'), 'aria-label': t('actions.merge'),
+          onClick: () => props.onMerge(),
+        }, h(IconMerge)) : null,
+        props.onUnmerge ? h('button', {
+          type: 'button', className: `${CLS}-textBtn`,
+          title: t('actions.unmerge'), 'aria-label': t('actions.unmerge'),
+          onClick: () => props.onUnmerge(),
+        }, t('actions.unmerge')) : null,
         summary.blank ? null : h('button', {
           ref: menuBtn, type: 'button', className: `${CLS}-iconBtn`,
           'aria-label': t('actions.session.aria', { name: label }),
@@ -510,6 +566,40 @@ window.__ModuleLoader__.load({
       const [collapsed, setCollapsed] = React.useState({}) // workspaceId -> true when folded
       const toggle = (id) => setCollapsed(prev => ({ ...prev, [id]: !prev[id] }))
 
+      // ---- Merge a chat session into a workspace -------------------------
+      const [mergeFor, setMergeFor] = React.useState(null) // sessionId of the dialog
+      const [mergeBusy, setMergeBusy] = React.useState(false)
+      const [mergeFailed, setMergeFailed] = React.useState(false)
+      const [merges, setMerges] = React.useState({})
+      const loadMerges = () => {
+        fetch('/x-chat-mode/merge').then(res => res.json()).then(json => {
+          if (json !== null && typeof json === 'object' && json.merges !== undefined) setMerges(json.merges)
+        }).catch(() => {})
+      }
+      React.useEffect(() => { loadMerges() }, [])
+      const postMerge = async (body) => {
+        const res = await fetch('/x-chat-mode/merge', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+        })
+        const json = await res.json()
+        if (json === null || json.ok !== true) throw new Error(json === null || json === undefined ? 'failed' : String(json.error ?? 'failed'))
+      }
+      const doMerge = async (workspaceId) => {
+        if (mergeBusy || mergeFor === null) return
+        setMergeBusy(true); setMergeFailed(false)
+        try {
+          await postMerge({ action: 'merge', sessionId: mergeFor, workspaceId })
+          setMergeFor(null)
+        } catch (error) {
+          console.error('[dsh-chat-mode] merge failed:', error)
+          setMergeFailed(true)
+        } finally { setMergeBusy(false); loadMerges() }
+      }
+      const doUnmerge = async (sessionId) => {
+        try { await postMerge({ action: 'unmerge', sessionId }) } catch (error) { console.error('[dsh-chat-mode] unmerge failed:', error) }
+        loadMerges()
+      }
+
       const open = (id) => { props.uiWorkspace.openSession(id) }
       const newInWorkspace = (workspaceId) => { props.uiWorkspace.startSession(workspaceId) }
       const newChat = () => {
@@ -543,6 +633,7 @@ window.__ModuleLoader__.load({
             expanded ? members.map(s => h(SessionRow, {
               key: 's:' + s.id, summary: s, current, now, onOpen: open,
               useContextMenu: props.useContextMenu, openMenu, t,
+              onUnmerge: merges[s.id] === ws.workspaceId ? () => { void doUnmerge(s.id) } : null,
             })) : null,
           ),
         )
@@ -551,6 +642,7 @@ window.__ModuleLoader__.load({
       const chatNodes = chatSessions.map(s => h(SessionRow, {
         key: 'c:' + s.id, summary: { ...s, archived: archivedSet.has(s.id) }, current, now, onOpen: open,
         useContextMenu: props.useContextMenu, openMenu, t,
+        onMerge: () => { setMergeFailed(false); setMergeFor(s.id) },
       }))
 
       return h('div', { className: `${CLS}-root${wide ? '' : ` ${CLS}-rail`}` },
@@ -576,6 +668,22 @@ window.__ModuleLoader__.load({
             ? h('div', { className: `${CLS}-empty` }, t('empty.chat'))
             : chatNodes,
         ),
+        mergeFor === null ? null : h('div', {
+          className: `${CLS}-mergeOverlay`,
+          onClick: () => { if (!mergeBusy) setMergeFor(null) },
+        },
+        h('div', { className: `${CLS}-mergeDialog`, onClick: (e) => e.stopPropagation() },
+          h('div', { className: `${CLS}-mergeTitle` }, t('merge.title')),
+          h('div', { className: `${CLS}-mergeHint` }, t('merge.hint')),
+          visibleWorkspaces.length === 0
+            ? h('div', { className: `${CLS}-mergeEmpty` }, t('merge.empty'))
+            : visibleWorkspaces.map(w => h('button', {
+              key: w.workspaceId, type: 'button', className: `${CLS}-mergeOption`, disabled: mergeBusy,
+              onClick: () => { void doMerge(w.workspaceId) },
+            }, workspaceTitle(w, t))),
+          mergeFailed ? h('div', { className: `${CLS}-mergeError` }, t('merge.failed')) : null,
+          h('button', { type: 'button', className: `${CLS}-mergeCancel`, onClick: () => { setMergeFor(null) } }, t('merge.cancel')),
+        )),
       )
     }
 
@@ -607,6 +715,13 @@ window.__ModuleLoader__.load({
             'actions.newChat': 'New chat session',
             'actions.session.aria': 'Actions for {name}',
             'actions.workspace.aria': 'Actions for workspace {name}',
+            'actions.merge': 'Merge into workspace…',
+            'actions.unmerge': 'Move back to Chat',
+            'merge.title': 'Merge into workspace',
+            'merge.hint': 'Move this chat session into a workspace:',
+            'merge.empty': 'No other workspace to merge into.',
+            'merge.failed': 'Could not merge this session. Try again.',
+            'merge.cancel': 'Cancel',
             'error.browser': 'The Chat sidebar could not be shown.',
           },
           zh: {
@@ -626,6 +741,13 @@ window.__ModuleLoader__.load({
             'actions.newChat': '新建聊天会话',
             'actions.session.aria': '「{name}」的操作',
             'actions.workspace.aria': '工作区「{name}」的操作',
+            'actions.merge': '合并到工作区…',
+            'actions.unmerge': '移回聊天',
+            'merge.title': '合并到工作区',
+            'merge.hint': '把此聊天会话迁移到某个工作区：',
+            'merge.empty': '没有可合并的工作区。',
+            'merge.failed': '合并失败，请重试。',
+            'merge.cancel': '取消',
             'error.browser': '无法显示聊天侧边栏。',
           },
           }), 'dsh-chat-mode: dictionaries')
